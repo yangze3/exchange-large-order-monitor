@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大额买卖单监控</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐋</text></svg>">
+<style>
+:root {
+  color-scheme: dark;
+  --page: #0b0b0b;  --surface: #191919;
+  --ink: #efefef;   --ink-2: #9c9c9c;
+  --grid: #303030;  --baseline: #474747;
+  --border: rgba(255,255,255,.08);
+  --wash: rgba(255,255,255,.03);
+  --buy: #338ced;   --sell: #eb6263;
+  --good: #0aac23;  --warning: #fbb315;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --page: #f9f9f9;  --surface: #ffffff;
+  --ink: #191919;   --ink-2: #666666;
+  --grid: #e7e7e7;  --baseline: #c2c2c2;
+  --border: rgba(11,11,11,.10);
+  --wash: rgba(11,11,11,.03);
+  --buy: #257de0;   --sell: #ec4647;
+  --good: #008a17;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --page: #f9f9f9;  --surface: #ffffff;
+    --ink: #191919;   --ink-2: #666666;
+    --grid: #e7e7e7;  --baseline: #c2c2c2;
+    --border: rgba(11,11,11,.10);
+    --wash: rgba(11,11,11,.03);
+    --buy: #257de0;   --sell: #ec4647;
+    --good: #008a17;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--page); color: var(--ink);
+  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+header {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 12px 20px 10px; background: var(--page);
+  border-bottom: 1px solid var(--border);
+}
+header h1 { font-size: 16px; font-weight: 650; margin: 0; }
+header .meta { font-size: 12px; color: var(--ink-2); text-align: center; }
+.hdr-status { position: absolute; top: 12px; right: 20px; display: flex; align-items: center; }
+#conn { font-weight: 550; }
+#conn .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; vertical-align: 1px; }
+#conn.on  .dot { background: var(--good); }
+#conn.off .dot { background: var(--warning); }
+
+main { padding: 16px 20px 28px; max-width: 1440px; margin: 0 auto; }
+
+/* 统计瓦片 */
+.tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px 10px; }
+.tile .label { font-size: 12px; color: var(--ink-2); }
+.tile .value { font-size: 26px; font-weight: 600; margin-top: 2px; }
+.tile .value .side-mark { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 7px; vertical-align: 3px; }
+.tile svg { display: block; margin-top: 4px; }
+
+/* 买卖压力条 */
+.pressure { margin: 12px 0 14px; }
+.bar { display: flex; gap: 2px; height: 8px; }
+.bar .buy  { background: var(--buy);  border-radius: 4px 0 0 4px; }
+.bar .sell { background: var(--sell); border-radius: 0 4px 4px 0; }
+.bar .none { background: var(--grid); border-radius: 4px; flex: 1; }
+.bar-legend { display: flex; justify-content: space-between; margin-top: 6px; font-size: 12px; color: var(--ink-2); }
+.bar-legend .key { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: 0; }
+
+/* 主区两栏 */
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
+@media (max-width: 1000px) { .cols { grid-template-columns: 1fr; } .tiles { grid-template-columns: repeat(2, 1fr); } }
+
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.card h2 { font-size: 13px; font-weight: 650; margin: 0; padding: 12px 14px 0; }
+.card h2 .sub { font-weight: 400; color: var(--ink-2); font-size: 12px; margin-left: 6px; }
+
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px; align-items: center; }
+.toolbar select, .toolbar input {
+  background: var(--surface); color: var(--ink); border: 1px solid var(--border);
+  border-radius: 8px; padding: 5px 9px; font-size: 12.5px; outline: none;
+}
+.toolbar select:focus, .toolbar input:focus { border-color: var(--buy); }
+.toolbar input { width: 92px; }
+.chip {
+  display: none; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 999px;
+  background: var(--wash); border: 1px solid var(--border); font-size: 12px; cursor: pointer;
+}
+.chip.show { display: inline-flex; }
+
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+thead th {
+  text-align: right; font-size: 11.5px; font-weight: 500; color: var(--ink-2);
+  padding: 7px 14px; border-bottom: 1px solid var(--border); white-space: nowrap;
+}
+thead th:nth-child(-n+4) { text-align: left; }
+tbody td { padding: 8px 14px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+tbody tr:last-child td { border-bottom: none; }
+tbody tr:hover { background: var(--wash); }
+tbody tr.flash { animation: flash 1.6s ease-out; }
+@keyframes flash { 0% { background: color-mix(in srgb, var(--buy) 22%, transparent); } 100% { background: transparent; } }
+td.num, th.num { text-align: right; }
+.side { font-weight: 550; }
+.side .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; }
+.side.b .dot { background: var(--buy); }
+.side.s .dot { background: var(--sell); }
+.src { color: var(--ink-2); }
+#rows td.empty { text-align: center; color: var(--ink-2); padding: 34px 0; }
+
+/* 右栏 */
+aside .card { margin-bottom: 14px; }
+.coin { display: grid; grid-template-columns: 108px 1fr 74px; gap: 10px; align-items: center; padding: 7px 14px; cursor: pointer; }
+.coin:hover { background: var(--wash); }
+.coin .sym { font-weight: 550; overflow: hidden; text-overflow: ellipsis; }
+.coin .track { display: flex; height: 6px; border-radius: 3px; background: var(--grid); overflow: hidden; }
+.coin .fill { height: 100%; background: var(--buy); flex: 0 0 auto; }
+.coin .fill.sell { background: var(--sell); }
+.coin .val { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: 12px; line-height: 1.35; }
+.coin .val small { font-size: 10.5px; }
+.mini { width: 100%; border-collapse: collapse; }
+.mini td { padding: 7px 8px; border-bottom: 1px solid var(--grid); font-size: 12px; white-space: nowrap; }
+.mini tr:last-child td { border-bottom: none; }
+.mini td { text-align: right; font-variant-numeric: tabular-nums; }
+.mini td:first-child { text-align: left; color: var(--ink-2); }
+
+#themeBtn {
+  margin-left: 10px; background: none; border: 1px solid var(--border); border-radius: 8px;
+  color: var(--ink-2); font-size: 13px; padding: 3px 9px; cursor: pointer;
+}
+#themeBtn:hover { color: var(--ink); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🐋 大额买卖单监控</h1>
+  <div class="meta" id="meta">连接中…</div>
+  <div class="hdr-status"><span class="meta" id="staleness"></span><span id="conn" class="off"><span class="dot"></span><span id="connText">连接中</span></span><button id="themeBtn" onclick="toggleTheme()" title="切换深浅色">🌗</button></div>
+</header>
+
+<main>
+  <section class="tiles">
+    <div class="tile"><div class="label">大单总数 · 24h</div><div class="value" id="tCount">–</div>
+      <svg id="spark" width="100%" height="24" preserveAspectRatio="none" viewBox="0 0 120 24"></svg></div>
+    <div class="tile"><div class="label">主动买入额 · 24h</div><div class="value"><span class="side-mark" style="background:var(--buy)"></span><span id="tBuy">–</span></div></div>
+    <div class="tile"><div class="label">主动卖出额 · 24h</div><div class="value"><span class="side-mark" style="background:var(--sell)"></span><span id="tSell">–</span></div></div>
+    <div class="tile"><div class="label">买卖比 · 24h</div><div class="value" id="tRatio">–</div></div>
+    <div class="tile"><div class="label">最大单 · 24h</div><div class="value" id="tMax">–</div>
+      <div class="label" id="tMaxSub" style="margin-top:2px"></div></div>
+  </section>
+
+  <section class="pressure">
+    <div class="bar"><div class="buy" id="pBuy" style="flex:0"></div><div class="sell" id="pSell" style="flex:0"></div><div class="none" id="pNone"></div></div>
+    <div class="bar-legend">
+      <span><span class="key" style="background:var(--buy)"></span>主动买 <b id="pBuyTxt">–</b></span>
+      <span>主动卖 <b id="pSellTxt">–</b><span class="key" style="background:var(--sell); margin-left:6px"></span></span>
+    </div>
+  </section>
+
+  <div class="cols">
+    <div class="card">
+      <h2>实时大单流<span class="sub" id="feedSub"></span></h2>
+      <div class="toolbar">
+        <select id="fEx"><option value="">全部交易所</option><option>Binance</option><option>OKX</option><option>Bybit</option></select>
+        <select id="fMkt"><option value="">合约+现货</option><option value="合约">仅合约</option><option value="现货">仅现货</option></select>
+        <select id="fSide"><option value="">买+卖</option><option value="买">仅买</option><option value="卖">仅卖</option></select>
+        <input id="fMin" placeholder="金额 ≥ $" inputmode="decimal">
+        <span class="chip" id="fSymChip" onclick="clearSym()"></span>
+        <span style="margin-left:auto; font-size:12px; color:var(--ink-2)" id="shown"></span>
+      </div>
+      <table>
+        <thead><tr><th>时间</th><th>交易所</th><th>币种</th><th>方向</th><th class="num">价格</th><th class="num">数量</th><th class="num">成交额</th><th class="num">笔数</th></tr></thead>
+        <tbody id="rows"><tr><td class="empty" colspan="8">等待大额成交…</td></tr></tbody>
+      </table>
+    </div>
+    <aside>
+      <div class="card">
+        <h2>币种榜<span class="sub">按成交额 · 24 小时</span></h2>
+        <div id="topCoins"></div>
+      </div>
+      <div class="card">
+        <h2>各源统计<span class="sub">24 小时</span></h2>
+        <table class="mini" id="srcStats"></table>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const state = { alerts: [], stats: null, sym: "" };
+
+const savedTheme = localStorage.getItem("theme");
+if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+if (location.hash === "#dark" || location.hash === "#light")
+  document.documentElement.dataset.theme = location.hash.slice(1);
+window.toggleTheme = () => {
+  const cur = document.documentElement.dataset.theme ||
+    (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+  const next = cur === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem("theme", next);
+};
+
+const fmtUSD = v => v >= 1e9 ? "$" + (v/1e9).toFixed(2) + "B"
+  : v >= 1e6 ? "$" + (v/1e6).toFixed(2) + "M"
+  : v >= 1e3 ? "$" + (v/1e3).toFixed(1) + "K" : "$" + v.toFixed(0);
+const fmtPx = v => v >= 1000 ? v.toLocaleString("en-US", {maximumFractionDigits: 1})
+  : v >= 1 ? v.toLocaleString("en-US", {maximumFractionDigits: 4})
+  : v.toPrecision(4);
+const fmtQty = v => v >= 1e6 ? (v/1e6).toFixed(2) + "M" : v >= 1e3 ? (v/1e3).toFixed(1) + "K"
+  : v.toLocaleString("en-US", {maximumFractionDigits: 2});
+const esc = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", '"': "&quot;" }[c]));
+
+function passes(a) {
+  if (state.sym && a.sym !== state.sym) return false;
+  if (fEx.value && !a.label.startsWith(fEx.value)) return false;
+  if (fMkt.value && !a.label.includes(fMkt.value)) return false;
+  if (fSide.value && a.side !== fSide.value) return false;
+  const min = parseFloat(fMin.value);
+  if (min && a.usd < min) return false;
+  return true;
+}
+
+function rowHtml(a) {
+  const b = a.side === "买";
+  return `<tr>
+    <td>${a.t}</td><td class="src">${esc(a.label)}</td><td>${esc(a.sym)}</td>
+    <td class="side ${b ? "b" : "s"}"><span class="dot"></span>${a.side}</td>
+    <td class="num">${fmtPx(a.px)}</td><td class="num">${fmtQty(a.qty)}</td>
+    <td class="num" title="$${a.usd.toLocaleString("en-US")}"><b>${fmtUSD(a.usd)}</b></td>
+    <td class="num">${a.n > 1 ? a.n : "–"}</td></tr>`;
+}
+
+function renderFeed() {
+  const list = state.alerts.filter(passes);
+  $("shown").textContent = `显示 ${Math.min(list.length, 200)} / ${state.alerts.length} 笔`;
+  $("rows").innerHTML = list.length
+    ? list.slice(0, 200).map(rowHtml).join("")
+    : `<tr><td class="empty" colspan="8">当前筛选条件下暂无大单</td></tr>`;
+}
+
+function addRow(a) {
+  const empty = $("rows").querySelector(".empty");
+  if (empty) empty.parentElement.remove();
+  $("rows").insertAdjacentHTML("afterbegin", rowHtml(a));
+  const tr = $("rows").firstElementChild;
+  tr.classList.add("flash");
+  while ($("rows").children.length > 200) $("rows").lastElementChild.remove();
+}
+
+function renderStats() {
+  const s = state.stats;
+  if (!s) return;
+  $("tCount").textContent = s.count.toLocaleString("en-US");
+  $("tBuy").textContent = fmtUSD(s.buy);
+  $("tSell").textContent = fmtUSD(s.sell);
+  $("tRatio").textContent = s.sell ? (s.buy / s.sell).toFixed(2) : "–";
+  $("tMax").textContent = s.max ? fmtUSD(s.max) : "–";
+  $("tMaxSub").innerHTML = s.maxLine
+    ? `<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${s.maxSide === "买" ? "var(--buy)" : "var(--sell)"};margin-right:5px"></span>${esc(s.maxLine)} ${s.maxSide}单`
+    : "";
+  const total = s.buy + s.sell;
+  const pct = total ? s.buy / total * 100 : 0;
+  $("pBuy").style.flex = total ? `${s.buy} 0 0` : "0";
+  $("pSell").style.flex = total ? `${s.sell} 0 0` : "0";
+  $("pNone").style.display = total ? "none" : "";
+  $("pBuyTxt").textContent = total ? `${fmtUSD(s.buy)} · ${pct.toFixed(0)}%` : "–";
+  $("pSellTxt").textContent = total ? `${fmtUSD(s.sell)} · ${(100-pct).toFixed(0)}%` : "–";
+  // 各源统计
+  $("srcStats").innerHTML = Object.entries(s.perSrc).map(([k, v]) =>
+    `<tr><td title="${v[0]} 笔">${esc(k)}</td><td>${fmtUSD(v[1])}</td><td>${fmtUSD(v[2])}</td></tr>`).join("");
+}
+
+function renderTop() {
+  const rows = (state.stats && state.stats.perSym) || [];
+  const max = rows.length ? rows[0][1] : 1;
+  $("topCoins").innerHTML = rows.slice(0, 8).map(([sym, total, buy]) => {
+    const pct = total ? Math.round(buy / total * 100) : 50;
+    const w = Math.max(2, total / max * 100);
+    return `<div class="coin" onclick="pickSym('${sym.replace(/'/g, "")}')" title="买 ${pct}% / 卖 ${100 - pct}%">
+      <div class="sym">${esc(sym)}</div>
+      <div class="track">
+        <div class="fill" style="width:${(w * pct / 100).toFixed(1)}%"></div>
+        <div class="fill sell" style="width:${(w * (100 - pct) / 100).toFixed(1)}%"></div>
+      </div>
+      <div class="val">${fmtUSD(total)}<br><small style="color:${pct >= 50 ? "var(--buy)" : "var(--sell)"}">买 ${pct}% · 卖 ${100 - pct}%</small></div>
+    </div>`;
+  }).join("") || `<div class="coin"><div class="sym" style="color:var(--ink-2)">暂无数据</div></div>`;
+}
+
+// 12 点警报速率 sparkline（每 10s 一桶）
+const buckets = new Array(12).fill(0);
+setInterval(() => { buckets.shift(); buckets.push(0); drawSpark(); }, 10000);
+function drawSpark() {
+  const max = Math.max(...buckets, 1);
+  const pts = buckets.map((v, i) => `${(i * 10 + 2).toFixed(1)},${(22 - v / max * 18).toFixed(1)}`).join(" ");
+  const last = buckets.length - 1;
+  const lx = last * 10 + 2, ly = 22 - buckets[last] / max * 18;
+  $("spark").innerHTML = `<polyline points="${pts}" fill="none" stroke="var(--baseline)" stroke-width="1.5" stroke-linejoin="round"/>
+    <circle cx="${lx}" cy="${ly}" r="2.5" fill="var(--buy)"/>`;
+}
+
+window.pickSym = sym => { state.sym = sym; showChip(); renderFeed(); };
+window.clearSym = () => { state.sym = ""; showChip(); renderFeed(); };
+function showChip() {
+  const c = $("fSymChip");
+  c.classList.toggle("show", !!state.sym);
+  c.innerHTML = state.sym ? `币种: <b>${esc(state.sym)}</b> ✕` : "";
+}
+for (const el of [fEx, fMkt, fSide]) el.onchange = () => { saveFilters(); renderFeed(); };
+fMin.oninput = () => { saveFilters(); renderFeed(); };
+
+function saveFilters() {
+  try {
+    localStorage.setItem("filters", JSON.stringify(
+      { fEx: fEx.value, fMkt: fMkt.value, fSide: fSide.value, fMin: fMin.value }));
+  } catch {}
+}
+try {
+  const f = JSON.parse(localStorage.getItem("filters") || "{}");
+  for (const [k, v] of Object.entries(f)) if ($(k)) $(k).value = v;
+} catch {}
+
+let lastMsg = Date.now();
+function connectES() {
+  const es = new EventSource("/events");
+  es.onopen = () => { $("conn").className = "on"; $("connText").textContent = "实时连接"; };
+  es.onerror = () => {
+    $("conn").className = "off"; $("connText").textContent = "重连中";
+    if (es.readyState === EventSource.CLOSED) setTimeout(connectES, 3000);  // 彻底断开则重建
+  };
+  es.onmessage = ev => {
+    lastMsg = Date.now();
+    try {
+      handle(ev);
+    } catch (e) { console.error("onmessage", e); }  // 单条坏数据不冻结界面
+  };
+}
+function handle(ev) {
+  const d = JSON.parse(ev.data);
+  if (d.config) {
+    $("meta").textContent = d.config.meta;
+    state.stats = d.stats;
+    state.alerts = d.history;
+    renderFeed(); renderStats(); renderTop(); drawSpark();
+    return;
+  }
+  if (d.stats) {  // 服务端每 30s 推送 24h 统计快照
+    state.stats = d.stats;
+    renderStats(); renderTop();
+    return;
+  }
+  state.alerts.push(d);
+  if (state.alerts.length > 500) state.alerts.shift();
+  buckets[11]++;
+  drawSpark();
+  if (passes(d)) addRow(d);
+  const list = state.alerts.filter(passes);
+  $("shown").textContent = `显示 ${Math.min(list.length, 200)} / ${state.alerts.length} 笔`;
+}
+connectES();
+
+// 数据陈旧度 + 自愈: 30s 变黄提示, 2 分钟无任何消息自动刷新页面
+setInterval(() => {
+  const s = Math.floor((Date.now() - lastMsg) / 1000);
+  const el = $("staleness");
+  el.textContent = s < 5 ? "" : `数据 ${s < 60 ? s + " 秒前" : Math.floor(s / 60) + " 分钟前"}`;
+  el.style.color = s > 30 ? "var(--warning)" : "";
+  if (s > 120) location.reload();
+}, 5000);
+</script>
+</body>
+</html>
